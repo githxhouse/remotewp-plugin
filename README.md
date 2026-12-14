@@ -15,7 +15,7 @@
 
 ---
 
-## AI Agent Skills & Dynamic Stack Resolution (v3.9.0)
+## AI Agent Skills & Dynamic Stack Resolution (v3.10.3)
 
 RemoteWP uses the RemoteWP central server as the only source for agent instructions. It dynamically inspects your site's active technology stack (WooCommerce, Elementor, WPBakery, RankMath, Yoast, SEOPress) and delivers pre-formatted, tailored AI Skill Packs directly to connecting AI agents (Claude, ChatGPT, Gemini, Cursor). The plugin package does not contain a local `SKILL.md` fallback.
 ### Included Skill Modules:
