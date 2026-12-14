@@ -30,6 +30,24 @@ class RemoteWP_License {
 	private $api_url = 'https://remotewp.dev/wp-json/remotewp-license/v1';
 
 	/**
+	 * True when the last verify() got an explicit denial from the server
+	 * (not a network failure). Used by the Pro loader to end the grace period
+	 * even for a locally cached "lifetime" tier.
+	 *
+	 * @var bool
+	 */
+	private $denied = false;
+
+	/**
+	 * Whether the last verify() was an explicit server denial.
+	 *
+	 * @return bool
+	 */
+	public function was_denied() {
+		return $this->denied;
+	}
+
+	/**
 	 * Option keys.
 	 */
 	const OPT_KEY     = 'remotewp_license_key';
@@ -268,10 +286,14 @@ class RemoteWP_License {
 	public function verify() {
 		$key = $this->get_license_key();
 
-		// Site-token connected sites have no local license key.
-		// Don't invalidate — the central server manages entitlement.
+		$this->denied = false;
+
+		// Site-token connected sites have no local license key. Until 3.10.2
+		// this returned true without asking the server, so a site kept Pro
+		// forever after its activation was removed or its license expired.
+		// Since 3.10.3 the entitlement is checked with the site token.
 		if ( empty( $key ) && 'site_token' === get_option( 'remotewp_pro_module_key_mode', 'license_key' ) ) {
-			return true;
+			return $this->verify_site_token();
 		}
 
 		if ( empty( $key ) ) {
@@ -295,6 +317,9 @@ class RemoteWP_License {
 		$body = json_decode( wp_remote_retrieve_body( $response ), true );
 
 		if ( empty( $body['valid'] ) ) {
+			if ( is_array( $body ) ) {
+				$this->denied = true;
+			}
 			update_option( self::OPT_STATUS, 'invalid' );
 			return false;
 		}
@@ -323,6 +348,79 @@ class RemoteWP_License {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Verify a site-token (keyless) Pro entitlement with the central server.
+	 *
+	 * Network errors, 5xx and unknown answers keep the current state (same
+	 * generosity as the license-key path). Only an explicit 403 with
+	 * "valid": false counts as a denial; the Pro loader removes Pro after
+	 * MAX_FAILURES consecutive denials, so one bad day does not cut a site off.
+	 *
+	 * @return bool
+	 */
+	private function verify_site_token() {
+		$token = (string) get_option( 'remotewp_api_token', '' );
+		if ( '' === $token ) {
+			$this->denied = true;
+			return false;
+		}
+
+		$response = wp_remote_post( $this->api_url . '/site-token/verify', array(
+			'timeout' => 15,
+			'headers' => array(
+				'Content-Type'    => 'application/json',
+				'X-RemoteWP-Token' => $token,
+			),
+			'body'    => wp_json_encode( array(
+				'domain'         => $this->get_site_domain(),
+				'plugin_version' => REMOTEWP_VERSION,
+			) ),
+		) );
+
+		if ( is_wp_error( $response ) ) {
+			return true;
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+		if ( 200 === $code && is_array( $body ) && ! empty( $body['valid'] ) ) {
+			update_option( self::OPT_STATUS, 'active' );
+			if ( ! empty( $body['tier'] ) ) {
+				update_option( self::OPT_TIER, sanitize_key( $body['tier'] ) );
+			}
+			if ( ! empty( $body['expires'] ) ) {
+				update_option( self::OPT_EXPIRES, sanitize_text_field( $body['expires'] ) );
+			} else {
+				delete_option( self::OPT_EXPIRES );
+			}
+			if ( ! empty( $body['trial_expires'] ) ) {
+				update_option( self::OPT_TRIAL_EXPIRES, sanitize_text_field( $body['trial_expires'] ) );
+			} else {
+				delete_option( self::OPT_TRIAL_EXPIRES );
+			}
+			return true;
+		}
+
+		if ( 403 === $code && is_array( $body ) && array_key_exists( 'valid', $body ) && false === $body['valid'] ) {
+			$this->denied = true;
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Remove the locally cached Pro entitlement after the server denied it.
+	 * Called by the Pro loader when the grace period ends.
+	 */
+	public function revoke_local_entitlement() {
+		update_option( self::OPT_STATUS, 'inactive' );
+		update_option( self::OPT_TIER, 'free' );
+		delete_option( self::OPT_EXPIRES );
+		delete_option( self::OPT_TRIAL_EXPIRES );
 	}
 
 	/**

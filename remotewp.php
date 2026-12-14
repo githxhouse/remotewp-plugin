@@ -3,7 +3,7 @@
  * Plugin Name: RemoteWP
  * Plugin URI:  https://remotewp.dev
  * Description: The AI-Ready WordPress Bridge. Let AI agents manage your WordPress site remotely through a secure REST API — no SSH or FTP needed.
- * Version:     3.9.0
+ * Version:     3.10.3
  * Author:      X-HOUSE SRL
  * Author URI:  https://xhouse.ro
  * License:     GPL-2.0-or-later
@@ -25,7 +25,7 @@ if ( version_compare( get_bloginfo( 'version' ), REMOTEWP_MIN_WP_VERSION, '<' ) 
 	add_action( 'admin_notices', function () {
 		$current = get_bloginfo( 'version' );
 		echo '<div class="notice notice-error" style="border-left-color:#dc3545;padding:12px 16px;">';
-		echo '<p style="font-size:14px;margin:0 0 6px;"><strong>⚠️ RemoteWP — WordPress Update Required</strong></p>';
+		echo '<p style="font-size:14px;margin:0 0 6px;"><strong>RemoteWP — WordPress Update Required</strong></p>';
 		echo '<p style="margin:0;">RemoteWP requires <strong>WordPress ' . esc_html( REMOTEWP_MIN_WP_VERSION ) . '+</strong>. ';
 		echo 'Your current version is <strong>' . esc_html( $current ) . '</strong>.</p>';
 		echo '<p style="margin:8px 0 0;"><a href="' . esc_url( admin_url( 'update-core.php' ) ) . '" class="button button-primary" style="margin-right:8px;">Update WordPress Now</a>';
@@ -39,7 +39,7 @@ if ( version_compare( get_bloginfo( 'version' ), REMOTEWP_MIN_WP_VERSION, '<' ) 
 }
 
 // Plugin constants
-define( 'REMOTEWP_VERSION', '3.9.0' );
+define( 'REMOTEWP_VERSION', '3.10.3' );
 define( 'REMOTEWP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'REMOTEWP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'REMOTEWP_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
@@ -110,6 +110,10 @@ function remotewp_load_classes() {
 		'class-remotewp-options-writer.php',
 		'class-remotewp-maintenance.php',
 		'class-remotewp-perf-api.php',
+		'class-remotewp-content-api.php',
+		'class-remotewp-plugins-themes-api.php',
+		'class-remotewp-personal-data-api.php',
+		'class-remotewp-system-api.php',
 	);
 
 	foreach ( $core_files as $file ) {
@@ -155,14 +159,19 @@ function remotewp_init() {
 
 	$logger       = new RemoteWP_Logger();
 	$rate_limiter = new RemoteWP_Rate_Limiter();
-	$permissions  = new RemoteWP_Permissions();
 	$license      = new RemoteWP_License();
+	$permissions  = new RemoteWP_Permissions( $license, $logger );
 	$auth         = new RemoteWP_Auth( $rate_limiter, $logger, $permissions );
+	$permissions->set_auth( $auth );
 
 	// Core free endpoints (always active)
 	new RemoteWP_FS_API( $auth, $permissions, $logger, $license );
 	new RemoteWP_Handoff_API( $auth, $license );
 	new RemoteWP_Admin( $auth, $permissions, $logger, $license );
+	new RemoteWP_Content_API( $auth, $permissions, $logger, $license );
+	new RemoteWP_Plugins_Themes_API( $auth, $permissions, $logger, $license );
+	new RemoteWP_Personal_Data_API( $auth, $permissions, $logger, $license );
+	new RemoteWP_System_API( $auth, $permissions, $logger, $license );
 
 	// Auto-updater (Pro builds with active license)
 	new RemoteWP_Updater();
@@ -228,6 +237,18 @@ function remotewp_attach_request_id_header( $response, $server, $request ) {
 
 	if ( ! $is_remote_wp_route ) {
 		return $response;
+	}
+
+	if ( ! headers_sent() ) {
+		@header( 'X-LiteSpeed-Cache-Control: no-cache' );
+		@header( 'Cache-Control: no-cache, no-store, must-revalidate, max-age=0' );
+		@header( 'Pragma: no-cache' );
+	}
+
+	if ( $response instanceof WP_REST_Response ) {
+		$response->header( 'X-LiteSpeed-Cache-Control', 'no-cache' );
+		$response->header( 'Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0' );
+		$response->header( 'Pragma', 'no-cache' );
 	}
 
 	return RemoteWP_V2_Response::attach_request_id_header( $response, $request );
@@ -328,6 +349,10 @@ function remotewp_deactivate() {
  * Daily license verification cron callback.
  */
 function remotewp_cron_verify_license() {
+	// Full (admin) builds carry Pro locally and are not license-checked.
+	if ( defined( 'REMOTEWP_IS_FULL' ) && REMOTEWP_IS_FULL ) {
+		return;
+	}
 	$license  = new RemoteWP_License();
 	$is_valid = $license->verify();
 
@@ -338,6 +363,23 @@ function remotewp_cron_verify_license() {
 	}
 }
 add_action( 'remotewp_daily_license_check', 'remotewp_cron_verify_license' );
+
+/**
+ * 3.10.3: the daily check used to be scheduled only on plugin activation, and
+ * only if Pro was already present. A site that received Pro later (site token,
+ * activation after install) never verified its license again. Schedule it
+ * whenever Pro is present; the first run is spread over a few hours so an
+ * update does not make every site call the server at once.
+ */
+function remotewp_ensure_license_cron() {
+	if ( ! REMOTEWP_IS_PRO || ( defined( 'REMOTEWP_IS_FULL' ) && REMOTEWP_IS_FULL ) ) {
+		return;
+	}
+	if ( ! wp_next_scheduled( 'remotewp_daily_license_check' ) ) {
+		wp_schedule_event( time() + wp_rand( 5 * MINUTE_IN_SECONDS, 6 * HOUR_IN_SECONDS ), 'daily', 'remotewp_daily_license_check' );
+	}
+}
+add_action( 'init', 'remotewp_ensure_license_cron' );
 register_deactivation_hook( __FILE__, 'remotewp_deactivate' );
 
 /**

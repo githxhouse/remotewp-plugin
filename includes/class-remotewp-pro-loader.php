@@ -241,6 +241,15 @@ class RemoteWP_Pro_Loader {
 		if ( isset( $body['trial_expires'] ) ) {
 			update_option( 'remotewp_license_trial_expires', sanitize_text_field( $body['trial_expires'] ) );
 		}
+		// 3.10.3: the site-token response carries the license expiry, so a
+		// yearly license stops locally when it ends (get_tier() checks it).
+		if ( array_key_exists( 'expires', (array) $body ) ) {
+			if ( ! empty( $body['expires'] ) ) {
+				update_option( 'remotewp_license_expires', sanitize_text_field( $body['expires'] ) );
+			} else {
+				delete_option( 'remotewp_license_expires' );
+			}
+		}
 
 		// Reset failure counter and cooldown
 		update_option( self::OPT_FAIL_COUNT, 0 );
@@ -395,11 +404,13 @@ class RemoteWP_Pro_Loader {
 			return;
 		}
 
-		// Lifetime licenses: infinite grace period — never delete the module
-		// on verification failure (server offline, network issues, etc.)
-		// Module is only deleted on explicit license deactivation.
-		$tier = get_option( 'remotewp_license_tier', 'free' );
-		if ( 'lifetime' === $tier ) {
+		// Lifetime licenses keep an infinite grace period for failures that
+		// are not an explicit server denial. Since 3.10.3 a denial (domain no
+		// longer activated, license inactive/expired) is not covered: the
+		// locally cached tier is not proof of a lifetime license.
+		$denied = method_exists( $this->license, 'was_denied' ) && $this->license->was_denied();
+		$tier   = get_option( 'remotewp_license_tier', 'free' );
+		if ( 'lifetime' === $tier && ! $denied ) {
 			return;
 		}
 
@@ -409,6 +420,9 @@ class RemoteWP_Pro_Loader {
 
 		if ( $fails >= self::MAX_FAILURES ) {
 			$this->delete_module();
+			if ( $denied && method_exists( $this->license, 'revoke_local_entitlement' ) ) {
+				$this->license->revoke_local_entitlement();
+			}
 		}
 	}
 

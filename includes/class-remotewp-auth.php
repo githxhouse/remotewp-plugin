@@ -27,7 +27,15 @@ class RemoteWP_Auth {
 	/**
 	 * @var RemoteWP_Permissions|null
 	 */
+	/**
+	 * @var RemoteWP_Permissions|null
+	 */
 	private $permissions;
+
+	/**
+	 * @var array|null
+	 */
+	private $active_token_info = null;
 
 	/**
 	 * Constructor.
@@ -43,10 +51,70 @@ class RemoteWP_Auth {
 	}
 
 	/**
+	 * Get the currently authenticated token details.
+	 *
+	 * @return array
+	 */
+	public function get_active_token_info() {
+		return $this->active_token_info ? $this->active_token_info : array(
+			'type'     => 'legacy',
+			'token_id' => 'legacy',
+			'scopes'   => array( 'full' ),
+			'label'    => 'Legacy Master Token',
+		);
+	}
+
+	/**
+	 * Get active token scopes.
+	 *
+	 * @return array
+	 */
+	public function get_active_scopes() {
+		$info = $this->get_active_token_info();
+		return isset( $info['scopes'] ) ? (array) $info['scopes'] : array( 'full' );
+	}
+
+	/**
+	 * Extract token from request headers or parameters.
+	 *
+	 * @param WP_REST_Request $request Request object.
+	 * @return string
+	 */
+	public function extract_token( WP_REST_Request $request ) {
+		$token = $request->get_header( 'x_remotewp_v2_token' );
+		if ( empty( $token ) ) {
+			$token = $request->get_header( 'x_remotewp_token' );
+		}
+		if ( empty( $token ) ) {
+			$token = $request->get_header( 'x_house_token' );
+		}
+		if ( empty( $token ) ) {
+			$auth_header = $request->get_header( 'authorization' );
+			if ( $auth_header && preg_match( '/^Bearer\s+(.+)$/i', $auth_header, $matches ) ) {
+				$token = trim( $matches[1] );
+			}
+		}
+		if ( empty( $token ) ) {
+			$token = $request->get_param( 'token' );
+		}
+		return is_string( $token ) ? trim( $token ) : '';
+	}
+
+	/**
+	 * Authenticate an incoming REST API request (alias for validate_request).
+	 *
+	 * @param WP_REST_Request $request The incoming request.
+	 * @return true|WP_Error
+	 */
+	public function authenticate( WP_REST_Request $request ) {
+		return $this->validate_request( $request );
+	}
+
+	/**
 	 * Validate an incoming REST API request.
 	 *
 	 * This is used as the permission_callback for all API routes.
-	 * Checks: HTTPS → IP Whitelist → Rate Limit → Token.
+	 * Checks: HTTPS → IP Whitelist → Rate Limit → Token (v2 scoped or legacy).
 	 *
 	 * @param WP_REST_Request $request The incoming request.
 	 * @return true|WP_Error True if authorized, WP_Error if not.
@@ -69,35 +137,61 @@ class RemoteWP_Auth {
 		}
 
 		// 3. Check Rate Limit
+		$https_check = $this->check_https();
+		if ( is_wp_error( $https_check ) ) {
+			$this->logger->log( 'AUTH_FAIL', '', 'HTTPS required', 'error' );
+			return $https_check;
+		}
+
+		// 2. Check IP Whitelist
+		$ip_check = $this->check_ip_whitelist( $ip );
+		if ( is_wp_error( $ip_check ) ) {
+			$this->logger->log( 'AUTH_FAIL', '', 'IP not whitelisted: ' . $ip, 'error' );
+			return $ip_check;
+		}
+
+		// 3. Check Rate Limit
 		$rate_check = $this->rate_limiter->check( $ip );
 		if ( is_wp_error( $rate_check ) ) {
 			$this->logger->log( 'RATE_LIMITED', '', 'IP: ' . $ip, 'error' );
 			return $rate_check;
 		}
 
-		// 4. Validate Token
-		$provided_token = $request->get_header( 'x_remotewp_token' );
-
-		// Fallback: also accept the old header name for backward compatibility
-		if ( empty( $provided_token ) ) {
-			$provided_token = $request->get_header( 'x_house_token' );
-		}
-
-		$expected_token = get_option( 'remotewp_api_token' );
+		// 4. Extract & Validate Token
+		$provided_token = $this->extract_token( $request );
 
 		if ( empty( $provided_token ) ) {
-			// NOTE: Do NOT record_failure for missing token.
-			// Missing token = unauthenticated client (e.g. browser, read_url_content).
-			// Brute-force lockout must only trigger for wrong token guesses.
 			$this->logger->log( 'AUTH_FAIL', '', 'Missing token header', 'warning' );
 			return new WP_Error(
 				'unauthorized',
-				__( 'Missing authentication token. Send it via the X-RemoteWP-Token header.', 'remotewp' ),
+				__( 'Missing authentication token. Send it via the X-RemoteWP-Token or Authorization: Bearer header.', 'remotewp' ),
 				array( 'status' => 401 )
 			);
 		}
 
-		if ( ! hash_equals( $expected_token, $provided_token ) ) {
+		// Check if it is a scoped v2 token (rwp2_...)
+		if ( 0 === strpos( $provided_token, 'rwp2_' ) ) {
+			$v2_check = RemoteWP_V2_Token_Store::validate( $provided_token );
+			if ( is_wp_error( $v2_check ) ) {
+				$this->rate_limiter->record_failure( $ip );
+				$this->logger->log( 'AUTH_FAIL', '', 'Invalid v2 token: ' . $v2_check->get_error_code(), 'error' );
+				return $v2_check;
+			}
+			$this->active_token_info = array(
+				'type'     => 'v2',
+				'token_id' => $v2_check['token_id'],
+				'scopes'   => $v2_check['scopes'],
+				'label'    => $v2_check['label'],
+			);
+			RemoteWP_V2_Token_Store::record_usage( $v2_check['token_id'], $request->get_route(), $ip );
+			$this->rate_limiter->reset_failures( $ip );
+			return true;
+		}
+
+		// Legacy token validation
+		$expected_token = get_option( 'remotewp_api_token' );
+
+		if ( ! hash_equals( (string) $expected_token, (string) $provided_token ) ) {
 			$this->rate_limiter->record_failure( $ip );
 			$this->logger->log( 'AUTH_FAIL', '', 'Invalid token from IP: ' . $ip, 'error' );
 			return new WP_Error(
@@ -107,8 +201,8 @@ class RemoteWP_Auth {
 			);
 		}
 
-		// 5. Check Token Expiry (TTL)
-		$token_ttl = (int) get_option( 'remotewp_token_ttl', 0 ); // 0 = never expire (backward compatible)
+		// 5. Check Token Expiry (TTL) for legacy token
+		$token_ttl = (int) get_option( 'remotewp_token_ttl', 0 ); // 0 = never expire
 		if ( $token_ttl > 0 ) {
 			$token_created = (int) get_option( 'remotewp_token_created_at', 0 );
 			if ( $token_created > 0 && ( time() - $token_created ) > $token_ttl ) {
@@ -125,6 +219,13 @@ class RemoteWP_Auth {
 				);
 			}
 		}
+
+		$this->active_token_info = array(
+			'type'     => 'legacy',
+			'token_id' => 'legacy',
+			'scopes'   => array( 'full' ),
+			'label'    => 'Legacy Master Token',
+		);
 
 		// Auth successful — reset failure counter
 		$this->rate_limiter->reset_failures( $ip );

@@ -58,6 +58,8 @@ class RemoteWP_Admin {
 		add_action( 'admin_post_remotewp_regenerate_token', array( $this, 'handle_regenerate_token' ) );
 		add_action( 'admin_post_remotewp_activate_license', array( $this, 'handle_activate_license' ) );
 		add_action( 'admin_post_remotewp_deactivate_license', array( $this, 'handle_deactivate_license' ) );
+		add_action( 'admin_post_remotewp_create_scoped_token', array( $this, 'handle_create_scoped_token' ) );
+		add_action( 'admin_post_remotewp_revoke_v2_token', array( $this, 'handle_revoke_v2_token' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'in_admin_header', array( $this, 'suppress_external_notices' ), 999 );
 
@@ -922,6 +924,142 @@ class RemoteWP_Admin {
 			</div>
 		</div>
 
+		<!-- Scoped Tokens Card (RemoteWP 3.10.0 Permissions Model) -->
+		<?php
+		$new_scoped_token = get_transient( 'remotewp_new_issued_token_' . get_current_user_id() );
+		if ( $new_scoped_token ) {
+			delete_transient( 'remotewp_new_issued_token_' . get_current_user_id() );
+		}
+		$scoped_tokens = class_exists( 'RemoteWP_V2_Token_Store' ) ? RemoteWP_V2_Token_Store::list_public() : array();
+		?>
+		<div class="remotewp-card" style="margin-top: 24px; border-left: 4px solid #6366f1;">
+			<div class="remotewp-card-header" style="background: linear-gradient(135deg, rgba(99, 102, 241, 0.08), rgba(99, 102, 241, 0.02));">
+				<h2><span class="dashicons dashicons-admin-network" style="margin-right:6px; color: #6366f1;"></span><?php esc_html_e( 'Scoped Tokens (Permission System)', 'remotewp' ); ?></h2>
+			</div>
+			<div class="remotewp-card-body">
+				<p style="color: #9ca9be; font-size: 14px; margin: 0 0 20px; line-height: 1.6;">
+					<?php esc_html_e( 'Issue granular scoped tokens for independent AI agents. A token cannot exceed the entitlement tier permitted by your license.', 'remotewp' ); ?>
+				</p>
+
+				<?php if ( ! empty( $new_scoped_token ) && is_array( $new_scoped_token ) ) : ?>
+					<div style="background: rgba(34, 197, 143, 0.12); border: 1px solid rgba(34, 197, 143, 0.35); border-radius: 10px; padding: 18px; margin-bottom: 24px;">
+						<p style="margin: 0 0 8px; color: #22c58f; font-weight: 700; font-size: 14px;">
+							<?php esc_html_e( 'New Token Generated Successfully!', 'remotewp' ); ?>
+						</p>
+						<p style="margin: 0 0 12px; color: #cbd5e1; font-size: 13px;">
+							<?php esc_html_e( 'Copy and store this token now. For security reasons, it will never be displayed in plain text again.', 'remotewp' ); ?>
+						</p>
+						<div style="display: flex; gap: 8px; align-items: center;">
+							<input type="text" id="rwp-new-scoped-token-val" readonly value="<?php echo esc_attr( $new_scoped_token['token'] ); ?>" style="flex: 1; background: #0f172a; color: #38bdf8; font-family: monospace; padding: 8px 12px; border: 1px solid #334155; border-radius: 6px;" onclick="this.select();">
+							<button type="button" class="button button-primary remotewp-btn-copy" data-target="rwp-new-scoped-token-val">
+								<?php esc_html_e( 'Copy Token', 'remotewp' ); ?>
+							</button>
+						</div>
+					</div>
+				<?php endif; ?>
+
+				<!-- New Scoped Token Form -->
+				<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" style="background: #0f172a; padding: 20px; border-radius: 10px; border: 1px solid #1e293b; margin-bottom: 24px;">
+					<input type="hidden" name="action" value="remotewp_create_scoped_token">
+					<?php wp_nonce_field( 'remotewp_create_scoped_token' ); ?>
+
+					<h3 style="margin-top: 0; color: #f8fafc; font-size: 15px;"><?php esc_html_e( 'Issue New Token', 'remotewp' ); ?></h3>
+
+					<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 16px;">
+						<div>
+							<label style="display: block; color: #94a3b8; font-size: 12px; margin-bottom: 6px; font-weight: 600;"><?php esc_html_e( 'Label / Agent Name', 'remotewp' ); ?></label>
+							<input type="text" name="token_label" required placeholder="e.g. Content Agent, SEO Assistant" style="width: 100%; background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; padding: 8px 10px;">
+						</div>
+						<div>
+							<label style="display: block; color: #94a3b8; font-size: 12px; margin-bottom: 6px; font-weight: 600;"><?php esc_html_e( 'Scope', 'remotewp' ); ?></label>
+							<select name="token_scope" style="width: 100%; background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; height: 38px;">
+								<option value="content">content — Posts, pages, products, taxonomies</option>
+								<option value="read">read — Read-only content, plugins, settings</option>
+								<option value="plugins">plugins — Install, update, toggle plugins &amp; themes</option>
+								<option value="users">users — Users, comments, WooCommerce orders (Level 3)</option>
+								<option value="files">files — Read/write files in wp-content</option>
+								<option value="database">database — Direct SQL SELECT queries (Level 3)</option>
+								<option value="full">full — Complete access to all capabilities</option>
+							</select>
+						</div>
+						<div>
+							<label style="display: block; color: #94a3b8; font-size: 12px; margin-bottom: 6px; font-weight: 600;"><?php esc_html_e( 'Expiration', 'remotewp' ); ?></label>
+							<select name="token_ttl" style="width: 100%; background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; height: 38px;">
+								<option value="2592000">30 days</option>
+								<option value="604800">7 days</option>
+								<option value="7776000">90 days</option>
+								<option value="31536000">1 year</option>
+								<option value="0">Never expires</option>
+							</select>
+						</div>
+					</div>
+
+					<button type="submit" class="button button-primary" style="background: #6366f1; border-color: #6366f1;">
+						<?php esc_html_e( 'Issue Scoped Token', 'remotewp' ); ?>
+					</button>
+				</form>
+
+				<!-- Table of Active Scoped Tokens -->
+				<h3 style="color: #f8fafc; font-size: 15px; margin-bottom: 12px;"><?php esc_html_e( 'Active Tokens', 'remotewp' ); ?></h3>
+				<?php if ( empty( $scoped_tokens ) ) : ?>
+					<p style="color: #64748b; font-size: 13px; font-style: italic;"><?php esc_html_e( 'No scoped tokens generated yet.', 'remotewp' ); ?></p>
+				<?php else : ?>
+					<table class="wp-list-table widefat fixed striped" style="background: #0f172a; border: 1px solid #1e293b; color: #cbd5e1;">
+						<thead>
+							<tr style="border-bottom: 1px solid #334155;">
+								<th style="color: #94a3b8;"><?php esc_html_e( 'Prefix', 'remotewp' ); ?></th>
+								<th style="color: #94a3b8;"><?php esc_html_e( 'Label', 'remotewp' ); ?></th>
+								<th style="color: #94a3b8;"><?php esc_html_e( 'Scopes', 'remotewp' ); ?></th>
+								<th style="color: #94a3b8;"><?php esc_html_e( 'Created At', 'remotewp' ); ?></th>
+								<th style="color: #94a3b8;"><?php esc_html_e( 'Expires At', 'remotewp' ); ?></th>
+								<th style="color: #94a3b8;"><?php esc_html_e( 'Last Used', 'remotewp' ); ?></th>
+								<th style="color: #94a3b8; text-align: right;"><?php esc_html_e( 'Actions', 'remotewp' ); ?></th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php foreach ( $scoped_tokens as $st ) : ?>
+								<tr>
+									<td><code style="color: #38bdf8;"><?php echo esc_html( $st['token_prefix'] ); ?>...</code></td>
+									<td><strong><?php echo esc_html( $st['label'] ); ?></strong></td>
+									<td>
+										<?php foreach ( (array) $st['scopes'] as $sc ) : ?>
+											<span style="display: inline-block; background: rgba(99, 102, 241, 0.15); color: #818cf8; padding: 2px 6px; border-radius: 4px; font-size: 11px; margin-right: 4px;"><?php echo esc_html( $sc ); ?></span>
+										<?php endforeach; ?>
+									</td>
+									<td><?php echo esc_html( date_i18n( 'Y-m-d H:i', $st['created_at'] ) ); ?></td>
+									<td><?php echo $st['expires_at'] > 0 ? esc_html( date_i18n( 'Y-m-d H:i', $st['expires_at'] ) ) : '—'; ?></td>
+									<td>
+										<?php if ( ! empty( $st['last_used_at'] ) ) : ?>
+											<?php echo esc_html( date_i18n( 'Y-m-d H:i', $st['last_used_at'] ) ); ?>
+											<?php if ( ! empty( $st['last_used_ip'] ) ) : ?>
+												<br><small style="color: #64748b;"><?php echo esc_html( $st['last_used_ip'] ); ?></small>
+											<?php endif; ?>
+										<?php else : ?>
+											<span style="color: #64748b;">—</span>
+										<?php endif; ?>
+									</td>
+									<td style="text-align: right;">
+										<?php if ( ! empty( $st['revoked_at'] ) ) : ?>
+											<span style="color: #ef4444; font-size: 11px; font-weight: 600;"><?php esc_html_e( 'Revoked', 'remotewp' ); ?></span>
+										<?php else : ?>
+											<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" style="display: inline-block;" onsubmit="return confirm('Are you sure you want to revoke this token?');">
+												<input type="hidden" name="action" value="remotewp_revoke_v2_token">
+												<input type="hidden" name="token_id" value="<?php echo esc_attr( $st['token_id'] ); ?>">
+												<?php wp_nonce_field( 'remotewp_revoke_v2_token' ); ?>
+												<button type="submit" class="button button-small" style="color: #ef4444; border-color: #ef4444; background: transparent;">
+													<?php esc_html_e( 'Revoke', 'remotewp' ); ?>
+												</button>
+											</form>
+										<?php endif; ?>
+									</td>
+								</tr>
+							<?php endforeach; ?>
+						</tbody>
+					</table>
+				<?php endif; ?>
+			</div>
+		</div>
+
 		<!-- AI Agent Integration Card -->
 		<div class="remotewp-card" style="margin-top: 24px;">
 			<div class="remotewp-card-header">
@@ -1104,8 +1242,35 @@ class RemoteWP_Admin {
 						<h2><?php esc_html_e( 'RemoteWP Server Policy', 'remotewp' ); ?></h2>
 					</div>
 					<div class="remotewp-card-body">
-						<p><?php esc_html_e( 'Licența, trial-ul, nivelul Pro/Lifetime și capabilitățile sunt gestionate central de RemoteWP. Nu există setări locale de Permission Level sau Path Restrictions care să blocheze agentul.', 'remotewp' ); ?></p>
-						<p class="description"><?php esc_html_e( 'Pentru operațiuni sensibile se creează backup și se cere aprobarea operatorului; protecțiile WordPress și fișierele interne rămân protejate tehnic.', 'remotewp' ); ?></p>
+						<p><?php esc_html_e( 'License, trial status, Pro/Lifetime entitlements, and capabilities are managed centrally by RemoteWP. There are no local Permission Level or Path Restriction settings that block the agent.', 'remotewp' ); ?></p>
+						<p class="description"><?php esc_html_e( 'Sensitive operations automatically trigger a backup and require operator approval; WordPress core protections and internal files remain safeguarded.', 'remotewp' ); ?></p>
+					</div>
+				</div>
+
+				<!-- Level 3 Personal Data & GDPR Card -->
+				<div class="remotewp-card" style="border-left: 4px solid #f59e0b;">
+					<div class="remotewp-card-header" style="background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), rgba(245, 158, 11, 0.02));">
+						<h2><span class="dashicons dashicons-lock" style="margin-right:6px; color: #f59e0b;"></span><?php esc_html_e( 'Level 3 Personal Data & GDPR Access', 'remotewp' ); ?></h2>
+					</div>
+					<div class="remotewp-card-body">
+						<label style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer;">
+							<input type="checkbox" name="remotewp_personal_data_consent" value="1" <?php checked( 1, get_option( 'remotewp_personal_data_consent', 0 ) ); ?> style="margin-top: 3px;">
+							<div>
+								<strong style="font-size: 15px; color: #fff;"><?php esc_html_e( 'Allow AI agents to access personal data', 'remotewp' ); ?></strong>
+								<p style="margin: 4px 0 0; color: #9ca9be; font-size: 13px; line-height: 1.5;">
+									<?php esc_html_e( 'Users, customer records and orders. Required for customer support and user management tasks. Your agent will be able to read names, email addresses and order details.', 'remotewp' ); ?>
+								</p>
+							</div>
+						</label>
+						<?php if ( get_option( 'remotewp_personal_data_consent', 0 ) ) : ?>
+							<div style="margin-top: 16px; padding: 12px 16px; background: rgba(34, 197, 143, 0.1); border: 1px solid rgba(34, 197, 143, 0.3); border-radius: 8px; font-size: 12px; color: #22c58f;">
+								<strong><?php esc_html_e( 'Consent Active:', 'remotewp' ); ?></strong> <?php printf( esc_html__( 'Enabled on %1$s by %2$s (IP: %3$s).', 'remotewp' ), esc_html( get_option( 'remotewp_personal_data_consent_at', 'N/A' ) ), esc_html( get_option( 'remotewp_personal_data_consent_user', 'Admin' ) ), esc_html( get_option( 'remotewp_personal_data_consent_ip', 'N/A' ) ) ); ?>
+							</div>
+						<?php else : ?>
+							<div style="margin-top: 16px; padding: 12px 16px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 8px; font-size: 12px; color: #ef4444;">
+								<strong><?php esc_html_e( 'Disabled (Default):', 'remotewp' ); ?></strong> <?php esc_html_e( 'Personal data routes (users, comments, WooCommerce orders) will return HTTP 403 personal_data_consent_required.', 'remotewp' ); ?>
+							</div>
+						<?php endif; ?>
 					</div>
 				</div>
 
@@ -1519,6 +1684,22 @@ class RemoteWP_Admin {
 
 		// Checkbox: trust_proxy (unchecked = not in POST)
 		update_option( 'remotewp_trust_proxy', isset( $_POST['remotewp_trust_proxy'] ) ? 1 : 0 );
+
+		// Level 3 Consent Checkbox
+		$consent_enabled = isset( $_POST['remotewp_personal_data_consent'] ) && '1' === (string) $_POST['remotewp_personal_data_consent'];
+		$prev_consent    = (bool) get_option( 'remotewp_personal_data_consent', 0 );
+		update_option( 'remotewp_personal_data_consent', $consent_enabled ? 1 : 0 );
+		if ( $consent_enabled && ! $prev_consent ) {
+			$current_user = wp_get_current_user();
+			$user_label   = $current_user ? $current_user->user_login . ' (ID ' . $current_user->ID . ')' : 'Admin';
+			$ip           = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '127.0.0.1';
+			update_option( 'remotewp_personal_data_consent_at', current_time( 'mysql' ) );
+			update_option( 'remotewp_personal_data_consent_user', $user_label );
+			update_option( 'remotewp_personal_data_consent_ip', $ip );
+			$this->logger->log( 'SETTINGS_CHANGE', '', 'Personal data Level 3 consent enabled by ' . $user_label . ' from IP ' . $ip );
+		} elseif ( ! $consent_enabled && $prev_consent ) {
+			$this->logger->log( 'SETTINGS_CHANGE', '', 'Personal data Level 3 consent disabled' );
+		}
 
 		$this->logger->log( 'SETTINGS_UPDATED', '', 'Settings saved via admin panel' );
 
@@ -2127,19 +2308,19 @@ class RemoteWP_Admin {
 						</p>
 						<table class="remotewp-info-table rwp-contact-table" style="font-size: 13px; width: 100%; border-collapse: collapse;">
 							<tr style="border-bottom: 1px solid var(--rwp-border-light);">
-								<th style="padding: 8px 0; text-align: left; color: var(--rwp-text-secondary); font-weight: 600; width: 90px;"><?php esc_html_e( 'Companie', 'remotewp' ); ?></th>
+								<th style="padding: 8px 0; text-align: left; color: var(--rwp-text-secondary); font-weight: 600; width: 120px;"><?php esc_html_e( 'Company', 'remotewp' ); ?></th>
 								<td style="padding: 8px 0; font-weight: 700; color: var(--rwp-text);">X-HOUSE SRL Arad</td>
 							</tr>
 							<tr style="border-bottom: 1px solid var(--rwp-border-light);">
-								<th style="padding: 8px 0; text-align: left; color: var(--rwp-text-secondary); font-weight: 600;"><?php esc_html_e( 'Adresă', 'remotewp' ); ?></th>
+								<th style="padding: 8px 0; text-align: left; color: var(--rwp-text-secondary); font-weight: 600;"><?php esc_html_e( 'Address', 'remotewp' ); ?></th>
 								<td style="padding: 8px 0; color: var(--rwp-text);">Str. I.C. Brătianu Nr. 3</td>
 							</tr>
 							<tr style="border-bottom: 1px solid var(--rwp-border-light);">
-								<th style="padding: 8px 0; text-align: left; color: var(--rwp-text-secondary); font-weight: 600;"><?php esc_html_e( 'Legătură', 'remotewp' ); ?></th>
+								<th style="padding: 8px 0; text-align: left; color: var(--rwp-text-secondary); font-weight: 600;"><?php esc_html_e( 'Contact Person', 'remotewp' ); ?></th>
 								<td style="padding: 8px 0; color: var(--rwp-text);">ing. Timar Alexandru</td>
 							</tr>
 							<tr style="border-bottom: 1px solid var(--rwp-border-light);">
-								<th style="padding: 8px 0; text-align: left; color: var(--rwp-text-secondary); font-weight: 600;"><?php esc_html_e( 'Telefon', 'remotewp' ); ?></th>
+								<th style="padding: 8px 0; text-align: left; color: var(--rwp-text-secondary); font-weight: 600;"><?php esc_html_e( 'Phone', 'remotewp' ); ?></th>
 								<td style="padding: 8px 0; color: var(--rwp-text); font-family: var(--rwp-mono); font-size:12.5px;">0735 785 335</td>
 							</tr>
 							<tr style="border-bottom: 1px solid var(--rwp-border-light);">
@@ -2468,6 +2649,47 @@ class RemoteWP_Admin {
 
 		$param = $was_set ? 'master_pw_updated' : 'master_pw_set';
 		wp_redirect( admin_url( 'admin.php?page=remotewp&tab=settings&' . $param . '=1' ) );
+		exit;
+	}
+
+	/**
+	 * Handle issuing a new scoped token from the admin panel.
+	 */
+	public function handle_create_scoped_token() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have permission to perform this action.', 'remotewp' ) );
+		}
+		check_admin_referer( 'remotewp_create_scoped_token' );
+		$label = sanitize_text_field( wp_unslash( isset( $_POST['token_label'] ) ? $_POST['token_label'] : '' ) );
+		$scope = sanitize_text_field( wp_unslash( isset( $_POST['token_scope'] ) ? $_POST['token_scope'] : 'read' ) );
+		$ttl   = absint( isset( $_POST['token_ttl'] ) ? $_POST['token_ttl'] : 2592000 );
+
+		$result = RemoteWP_V2_Token_Store::issue( array( $scope ), $label, $ttl );
+		if ( is_wp_error( $result ) ) {
+			wp_redirect( add_query_arg( array( 'page' => 'remotewp', 'tab' => 'access', 'token_err' => rawurlencode( $result->get_error_message() ) ), admin_url( 'admin.php' ) ) );
+			exit;
+		}
+
+		$this->logger->log( 'TOKEN_ISSUED', '', 'Scoped token issued: "' . $label . '" [scope: ' . $scope . ']' );
+		set_transient( 'remotewp_new_issued_token_' . get_current_user_id(), $result, 300 );
+		wp_redirect( add_query_arg( array( 'page' => 'remotewp', 'tab' => 'access', 'token_created' => 1 ), admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/**
+	 * Handle revoking a scoped token.
+	 */
+	public function handle_revoke_v2_token() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have permission to perform this action.', 'remotewp' ) );
+		}
+		check_admin_referer( 'remotewp_revoke_v2_token' );
+		$token_id = sanitize_text_field( wp_unslash( isset( $_POST['token_id'] ) ? $_POST['token_id'] : '' ) );
+		if ( ! empty( $token_id ) ) {
+			RemoteWP_V2_Token_Store::revoke( $token_id );
+			$this->logger->log( 'TOKEN_REVOKED', '', 'Scoped token revoked: ' . $token_id );
+		}
+		wp_redirect( add_query_arg( array( 'page' => 'remotewp', 'tab' => 'access', 'revoked' => 1 ), admin_url( 'admin.php' ) ) );
 		exit;
 	}
 }

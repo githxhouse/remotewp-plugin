@@ -551,10 +551,10 @@ class RemoteWP_FS_API {
 						'DO NOT run audits or pre-flight checks now.',
 					),
 					'action_menu'         => array(
-						'📝 Content & SEO (Articles, Pages, Meta tags, JSON-LD Schema)',
-						'🛍️ WooCommerce (Products, Stock, Prices, Orders)',
-						'🎨 Design & Styling (CSS, Templates, Layout fixes)',
-						'🔍 Maintenance & Audits (Clean bloat, Database optimization, Plugins)',
+						'Content & SEO (Articles, Pages, Meta tags, JSON-LD Schema)',
+						'WooCommerce (Products, Stock, Prices, Orders)',
+						'Design & Styling (CSS, Templates, Layout fixes)',
+						'Maintenance & Audits (Clean bloat, Database optimization, Plugins)',
 					),
 					'session_handoff_rule' => array(
 						'rule' => 'When finishing ANY task on this site, post an elegant, human, client-friendly executive summary directly to https://remotewp.dev/api/v1/wpcare/handoff.',
@@ -819,6 +819,7 @@ class RemoteWP_FS_API {
 						'site_url'       => home_url(),
 						'api_base'       => $api_base,
 						'active_plugins' => $detected_plugins,
+						'active_theme'   => wp_get_theme()->get( 'Name' ),
 						'tier'           => $tier,
 					)
 				),

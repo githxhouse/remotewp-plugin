@@ -4,7 +4,7 @@ Tags: ai, api, remote management, wordpress development, developer tools, debugg
 Requires at least: 5.8
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 3.9.0
+Stable tag: 3.10.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -89,6 +89,31 @@ Yes. RemoteWP uses the standard WordPress REST API namespace (`/wp-json/helper/v
 3. Settings - Connection diagnostics, rate limiting and IP whitelist; license and capability policy are managed centrally by RemoteWP
 
 == Changelog ==
+
+= 3.10.3 =
+
+* Fix: sites connected with the site token (no license key) now verify their Pro entitlement with the license server every day. Before, the check was skipped and Pro stayed active after the license was removed or had expired.
+* Fix: the daily license check is scheduled whenever Pro is present, not only when the plugin was activated with Pro already installed.
+* Fix: the license expiry date is stored for site-token connections, so yearly licenses end on the site when they end on the server.
+* Pro is removed only after three consecutive daily denials from the server; network errors never remove it.
+
+= 3.10.1 =
+
+* Fix: Resolved fatal error in System API and Personal Data API permission checks by aligning callback with `validate_request()`.
+* Fix: Hardened `POST /wp/sql` against user credential extraction (`user_pass`, `user_activation_key`, `session_tokens`), blacklisted options/usermeta, dangerous functions (`INTO OUTFILE`, `INTO DUMPFILE`, `LOAD_FILE`, `SLEEP`, `BENCHMARK`), and multi-statement queries.
+* Security: Added defensive `authenticate()` alias on `RemoteWP_Auth`.
+
+= 3.10.0 =
+
+* Feature: Scoped tokens & Central Level Authorization Matrix (Level 1 Free, Level 2 Approval challenge 428, Level 3 GDPR Consent).
+* Feature: Granular WordPress Content REST API for Posts, Pages, WooCommerce Products, Taxonomies, Terms and Media metadata.
+* Feature: Full Plugins & Themes lifecycle with arbitrary zip hashing, health checks, and automatic rollback on fatal PHP errors.
+* Feature: Level 3 Personal Data API for Users, Comments, and WooCommerce Orders (HPOS & Classic) with mandatory reason and GDPR masking by default.
+* Feature: System Operations API for Media upload, Menus, Widgets, Complete Options with key blacklist, Cron, Cache Clear, Rewrite Flush, Core Updates, and read-only SELECT SQL.
+* Security: Strict metadata and options blacklist with normalized case-insensitive checks on read and write. Absolute prohibition of user_pass exposure or direct password setting.
+* Resilience: Automatic WordPress revision plus complete database row and metadata snapshot backup before any write operation.
+* Encoding: Transparent PHP serialized metadata to JSON conversion, safe object-injection protection, and Elementor JSON string handling with backslash preservation.
+* E-Commerce: Automatic WooCommerce transient cache flushing on price and stock updates.
 
 = 3.9.0 =
 

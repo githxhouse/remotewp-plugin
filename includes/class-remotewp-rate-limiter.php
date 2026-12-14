@@ -33,7 +33,11 @@ class RemoteWP_Rate_Limiter {
 		}
 
 		// Check rate limit
-		$limit = (int) get_option( 'remotewp_rate_limit', 60 );
+		if ( defined( 'REMOTEWP_RATE_LIMIT' ) ) {
+			$limit = (int) REMOTEWP_RATE_LIMIT;
+		} else {
+			$limit = (int) get_option( 'remotewp_rate_limit', 60 );
+		}
 		if ( $limit <= 0 ) {
 			return true; // Rate limiting disabled
 		}
@@ -120,6 +124,10 @@ class RemoteWP_Rate_Limiter {
 	 * @return true|WP_Error True if not locked out, WP_Error if locked out.
 	 */
 	private function is_locked_out( $ip ) {
+		if ( defined( 'REMOTEWP_DISABLE_LOCKOUT' ) && REMOTEWP_DISABLE_LOCKOUT ) {
+			return true;
+		}
+
 		$lockout = get_transient( 'remotewp_lockout_' . md5( $ip ) );
 
 		if ( $lockout ) {

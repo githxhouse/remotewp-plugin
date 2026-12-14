@@ -23,8 +23,35 @@ class RemoteWP_V2_Token_Store {
 		return hash( 'sha256', strtolower( untrailingslashit( (string) $site_url ) ) );
 	}
 
+	public static function has_scope( $token_scopes, $required_scope = '' ) {
+		if ( empty( $required_scope ) ) {
+			return true;
+		}
+		$token_scopes = (array) $token_scopes;
+		if ( in_array( 'full', $token_scopes, true ) ) {
+			return true;
+		}
+		if ( in_array( $required_scope, $token_scopes, true ) ) {
+			return true;
+		}
+		if ( 'read' === $required_scope ) {
+			return true;
+		}
+		if ( 'files' === $required_scope ) {
+			foreach ( $token_scopes as $s ) {
+				if ( 0 === strpos( $s, 'files' ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	public static function issue( $scopes, $label = '', $ttl = 2592000 ) {
-		$allowed = array( 'files:read', 'files:list', 'files:search', 'files:patch', 'files:write', 'files:mkdir', 'files:delete', 'files:rename', 'files:restore' );
+		$allowed = array(
+			'read', 'content', 'plugins', 'users', 'files', 'database', 'full',
+			'files:read', 'files:list', 'files:search', 'files:patch', 'files:write', 'files:mkdir', 'files:delete', 'files:rename', 'files:restore'
+		);
 		$scopes  = array_values( array_intersect( array_unique( (array) $scopes ), $allowed ) );
 		if ( empty( $scopes ) ) {
 			return new WP_Error( 'invalid_scopes', __( 'At least one valid v2 scope is required.', 'remotewp' ), array( 'status' => 400 ) );
@@ -50,7 +77,9 @@ class RemoteWP_V2_Token_Store {
 			'created_by'        => function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0,
 			'created_at'        => time(),
 			'last_used_at'      => 0,
-			'expires_at'        => time() + $ttl,
+			'last_used_ip'      => '',
+			'last_endpoint'     => '',
+			'expires_at'        => (int) $ttl > 0 ? time() + $ttl : 0,
 			'revoked_at'        => 0,
 		);
 		$records[ $token_id ] = $record;
@@ -76,9 +105,6 @@ class RemoteWP_V2_Token_Store {
 			if ( ! is_array( $record ) || empty( $record['token_hash'] ) || ! hash_equals( $record['token_hash'], $hash ) ) {
 				continue;
 			}
-			// Records created before site binding was added remain usable on the
-			// site where they already exist. New validations backfill the binding;
-			// a record copied to another site is rejected deterministically.
 			$current_site_id = self::current_site_id();
 			if ( ! empty( $record['site_id'] ) && ! hash_equals( (string) $record['site_id'], $current_site_id ) ) {
 				return new WP_Error( 'token_site_mismatch', __( 'v2 token is not valid for this site.', 'remotewp' ), array( 'status' => 401 ) );
@@ -89,8 +115,16 @@ class RemoteWP_V2_Token_Store {
 			if ( ! empty( $record['expires_at'] ) && time() >= (int) $record['expires_at'] ) {
 				return new WP_Error( 'token_expired', __( 'v2 token has expired.', 'remotewp' ), array( 'status' => 401 ) );
 			}
-			if ( $required_scope && ! in_array( $required_scope, (array) $record['scopes'], true ) ) {
-				return new WP_Error( 'scope_denied', __( 'v2 token does not include the required scope.', 'remotewp' ), array( 'status' => 403 ) );
+			if ( $required_scope && ! self::has_scope( $record['scopes'], $required_scope ) ) {
+				return new WP_Error(
+					'scope_denied',
+					sprintf(
+						__( 'The token does not possess the required scope ("%s"). Active scopes: %s', 'remotewp' ),
+						$required_scope,
+						implode( ', ', (array) $record['scopes'] )
+					),
+					array( 'status' => 403 )
+				);
 			}
 			$now                  = time();
 			$record['site_id']    = $current_site_id;
@@ -106,6 +140,20 @@ class RemoteWP_V2_Token_Store {
 			return $record;
 		}
 		return new WP_Error( 'unauthorized', __( 'Invalid v2 token.', 'remotewp' ), array( 'status' => 401 ) );
+	}
+
+	public static function record_usage( $token_id, $endpoint = '', $ip = '' ) {
+		$records = get_option( self::OPTION, array() );
+		if ( is_array( $records ) && isset( $records[ $token_id ] ) ) {
+			$records[ $token_id ]['last_used_at']  = time();
+			if ( ! empty( $ip ) ) {
+				$records[ $token_id ]['last_used_ip'] = sanitize_text_field( $ip );
+			}
+			if ( ! empty( $endpoint ) ) {
+				$records[ $token_id ]['last_endpoint'] = sanitize_text_field( $endpoint );
+			}
+			update_option( self::OPTION, $records, false );
+		}
 	}
 
 	public static function revoke( $token_id ) {
@@ -132,6 +180,8 @@ class RemoteWP_V2_Token_Store {
 				'created_by'         => isset( $record['created_by'] ) ? (int) $record['created_by'] : 0,
 				'created_at'         => (int) $record['created_at'],
 				'last_used_at'       => isset( $record['last_used_at'] ) ? (int) $record['last_used_at'] : 0,
+				'last_used_ip'       => isset( $record['last_used_ip'] ) ? $record['last_used_ip'] : '',
+				'last_endpoint'      => isset( $record['last_endpoint'] ) ? $record['last_endpoint'] : '',
 				'expires_at'         => (int) $record['expires_at'],
 				'revoked_at'         => (int) $record['revoked_at'],
 			);
