@@ -4,7 +4,7 @@ Tags: ai, api, remote management, wordpress development, developer tools, debugg
 Requires at least: 5.8
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 3.10.3
+Stable tag: 3.10.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -89,6 +89,13 @@ Yes. RemoteWP uses the standard WordPress REST API namespace (`/wp-json/helper/v
 3. Settings - Connection diagnostics, rate limiting and IP whitelist; license and capability policy are managed centrally by RemoteWP
 
 == Changelog ==
+
+= 3.10.4 =
+* Fix: Pro module no longer shares one temporary file between parallel requests ("include(module.tmp.php): Failed to open stream" warnings, intermittent rest_no_route on Pro routes). Each request uses its own file, verified before include and removed right after.
+* Fix: Pro module is decrypted at most once per request and only where it is used (RemoteWP REST routes, wp-admin, WP-CLI), not on every page view, heartbeat or cron run.
+* Fix: the license key is stored with a per-site secret that does not depend on WordPress security keys or the site URL. Existing keys are migrated on first read; a key that can no longer be read shows one admin notice instead of repeated log lines.
+* Fix: with an unreadable key the site keeps working through its site token (license check, Pro module, activity log), as long as the license is active on remotewp.dev.
+* Fix: self-update could fail with a missing argument when removing the Pro module.
 
 = 3.10.3 =
 

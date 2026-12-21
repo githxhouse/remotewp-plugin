@@ -149,7 +149,12 @@ class RemoteWP_Logger {
 		$result = ( new RemoteWP_License() )->submit_handoff_log( $body );
 		if ( is_wp_error( $result ) ) {
 			// Never expose the license key or payload; keep only a diagnostic code.
-			error_log( sprintf( '[RemoteWP] Handoff delivery failed: %s (%s)', $result->get_error_code(), $result->get_error_message() ) );
+			// 3.10.4: once per hour per error code, not once per action.
+			$throttle = 'remotewp_handoff_err_' . substr( sanitize_key( $result->get_error_code() ), 0, 40 );
+			if ( ! get_transient( $throttle ) ) {
+				set_transient( $throttle, 1, HOUR_IN_SECONDS );
+				error_log( sprintf( '[RemoteWP] Handoff delivery failed: %s (%s)', $result->get_error_code(), $result->get_error_message() ) );
+			}
 		}
 	}
 

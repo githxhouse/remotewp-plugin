@@ -3,7 +3,7 @@
  * Plugin Name: RemoteWP
  * Plugin URI:  https://remotewp.dev
  * Description: The AI-Ready WordPress Bridge. Let AI agents manage your WordPress site remotely through a secure REST API — no SSH or FTP needed.
- * Version:     3.10.3
+ * Version:     3.10.4
  * Author:      X-HOUSE SRL
  * Author URI:  https://xhouse.ro
  * License:     GPL-2.0-or-later
@@ -39,7 +39,7 @@ if ( version_compare( get_bloginfo( 'version' ), REMOTEWP_MIN_WP_VERSION, '<' ) 
 }
 
 // Plugin constants
-define( 'REMOTEWP_VERSION', '3.10.3' );
+define( 'REMOTEWP_VERSION', '3.10.4' );
 define( 'REMOTEWP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'REMOTEWP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'REMOTEWP_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
@@ -186,11 +186,14 @@ function remotewp_init() {
 		// Server-delivered Pro: decrypt cached module if present locally and license is active Pro.
 		$loader = new RemoteWP_Pro_Loader( $license );
 		if ( $loader->has_module() ) {
-			if ( $license->is_pro() ) {
-				$pro_loaded = $loader->load_module();
-			} else {
+			if ( ! $license->is_pro() ) {
 				// Expired or free tier: purge module
 				$loader->delete_module();
+			} elseif ( RemoteWP_Pro_Loader::is_needed_for_request() ) {
+				// 3.10.4: only RemoteWP REST routes, wp-admin and WP-CLI need Pro.
+				// load_or_refresh_module() also recovers a module that no longer
+				// decrypts (license key unreadable -> module fetched via site token).
+				$pro_loaded = $loader->load_or_refresh_module();
 			}
 		}
 	}
@@ -203,6 +206,22 @@ function remotewp_init() {
 	}
 }
 add_action( 'plugins_loaded', 'remotewp_init' );
+
+/**
+ * 3.10.4: one clear admin message instead of repeated error_log lines when the
+ * stored license key can no longer be read (e.g. WordPress security keys were
+ * regenerated in wp-config.php before 3.10.4, or the site was moved).
+ */
+function remotewp_license_admin_notice() {
+	if ( ! current_user_can( 'manage_options' ) || ! get_option( 'remotewp_license_key_unreadable' ) ) {
+		return;
+	}
+	$url = admin_url( 'admin.php?page=remotewp&tab=license' );
+	echo '<div class="notice notice-warning"><p><strong>RemoteWP:</strong> ';
+	echo esc_html__( 'The saved license key can no longer be read on this site (WordPress security keys changed or the site was moved). Pro keeps working through the site token while the license is active on remotewp.dev. Please re-enter your license key.', 'remotewp' );
+	echo ' <a href="' . esc_url( $url ) . '">' . esc_html__( 'Re-enter license key', 'remotewp' ) . '</a></p></div>';
+}
+add_action( 'admin_notices', 'remotewp_license_admin_notice' );
 
 /**
  * Add a safe correlation header to RemoteWP REST responses.

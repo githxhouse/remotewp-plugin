@@ -65,6 +65,18 @@ class RemoteWP_Pro_Loader {
 	private $license;
 
 	/**
+	 * Prefix of the per-request decrypted file (3.10.4).
+	 */
+	const TMP_PREFIX = 'rwp-module-';
+
+	/**
+	 * Reason of the last failed load in this request.
+	 *
+	 * @var string
+	 */
+	private $last_error = '';
+
+	/**
 	 * Constructor.
 	 *
 	 * @param RemoteWP_License $license License manager instance.
@@ -128,7 +140,14 @@ class RemoteWP_Pro_Loader {
 		}
 
 		$material = $license_key . '::' . $domain . '::remotewp_pro_2026';
-		return hash_pbkdf2( 'sha256', $material, 'remotewp_salt_v1', 100000, 32, true );
+		// PBKDF2 with 100k rounds is deliberate (server-side match) but costly:
+		// compute it once per request and credential.
+		static $cache = array();
+		$id = hash( 'sha256', $material );
+		if ( ! isset( $cache[ $id ] ) ) {
+			$cache[ $id ] = hash_pbkdf2( 'sha256', $material, 'remotewp_salt_v1', 100000, 32, true );
+		}
+		return $cache[ $id ];
 	}
 
 	/**
@@ -265,6 +284,12 @@ class RemoteWP_Pro_Loader {
 	 * @return bool True if module loaded successfully, false otherwise.
 	 */
 	public function load_module() {
+		// 3.10.4: decrypt and include at most once per request. A second include
+		// would redeclare the Pro classes; a second decryption is wasted work.
+		if ( class_exists( 'RemoteWP_FS_API_Pro', false ) ) {
+			return true;
+		}
+
 		if ( ! $this->has_module() ) {
 			return false;
 		}
@@ -306,19 +331,159 @@ class RemoteWP_Pro_Loader {
 
 		$php_code = openssl_decrypt( $ciphertext, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv );
 		if ( false === $php_code ) {
-			// Decryption failed — key mismatch (pirated copy on wrong domain?)
+			// Key mismatch: the module was encrypted with another credential
+			// (license key vs. site token) or the stored license key is unreadable.
+			// load_or_refresh_module() fetches a module for the current credential.
+			$this->last_error = 'decrypt_failed';
 			return false;
 		}
 
-		// Write to a temporary file and include it (safer than eval)
-		$tmp_file = $this->get_module_dir() . '/module.tmp.php';
-		file_put_contents( $tmp_file, $php_code );
-		// Use include rather than include_once so a bounded refresh in the same
-		// request can load the newly fetched module after a stale-cache failure.
-		include $tmp_file;
-		@unlink( $tmp_file );
+		return $this->include_decrypted( $php_code ) && class_exists( 'RemoteWP_FS_API_Pro', false );
+	}
 
-		return true;
+	/**
+	 * Include decrypted Pro code without sharing a file between requests.
+	 *
+	 * Until 3.10.3 every request wrote the same `module.tmp.php`, included it and
+	 * deleted it. Parallel requests (REST, admin-ajax, cron) deleted or truncated
+	 * each other's file: "include(module.tmp.php): Failed to open stream" and,
+	 * in the worst case, a half-written file. Such a request ran without the Pro
+	 * classes, so Pro routes such as remotewp/v2/fs/search answered rest_no_route.
+	 *
+	 * Now: one unique file per request, written with LOCK_EX, size verified,
+	 * included only if complete, removed from disk and OPcache right after.
+	 * Nothing decrypted stays on disk; if no location is writable, Pro is skipped
+	 * for this request and the reason is kept for the admin screen.
+	 *
+	 * @param string $php_code Decrypted module source.
+	 * @return bool True if the code was included.
+	 */
+	private function include_decrypted( $php_code ) {
+		$dirs = array( $this->get_module_dir() );
+		if ( function_exists( 'get_temp_dir' ) ) {
+			$dirs[] = untrailingslashit( get_temp_dir() );
+		}
+
+		foreach ( array_unique( $dirs ) as $dir ) {
+			if ( ! is_dir( $dir ) || ! is_writable( $dir ) ) {
+				continue;
+			}
+			try {
+				$suffix = bin2hex( random_bytes( 8 ) );
+			} catch ( \Exception $e ) {
+				$suffix = md5( uniqid( '', true ) . mt_rand() );
+			}
+			$file    = $dir . '/' . self::TMP_PREFIX . $suffix . '.php';
+			$written = @file_put_contents( $file, $php_code, LOCK_EX );
+			if ( strlen( $php_code ) !== $written ) {
+				// Disk full, quota, permissions: never include a partial file.
+				@unlink( $file );
+				$this->last_error = 'write_failed';
+				continue;
+			}
+			if ( ! is_file( $file ) ) {
+				// Removed between write and include (e.g. a malware scanner).
+				$this->last_error = 'removed_after_write';
+				$this->remember_load_error();
+				return false;
+			}
+
+			$included = false;
+			try {
+				$included = ( false !== ( include $file ) );
+			} catch ( \Throwable $e ) {
+				$this->last_error = 'include_failed';
+				error_log( '[RemoteWP] Pro module include failed: ' . get_class( $e ) );
+			} finally {
+				if ( function_exists( 'opcache_invalidate' ) ) {
+					@opcache_invalidate( $file, true );
+				}
+				@unlink( $file );
+			}
+			if ( ! $included ) {
+				$this->remember_load_error();
+			}
+			// Never retry in another location: classes may already be declared.
+			return $included;
+		}
+
+		$this->remember_load_error();
+		return false;
+	}
+
+	/**
+	 * Keep the last load failure for the admin screen, without flooding error_log.
+	 */
+	private function remember_load_error() {
+		if ( function_exists( 'get_transient' ) && ! get_transient( 'remotewp_pro_load_error' ) ) {
+			set_transient( 'remotewp_pro_load_error', (string) $this->last_error, DAY_IN_SECONDS );
+			error_log( '[RemoteWP] Pro module could not be loaded: ' . $this->last_error );
+		}
+	}
+
+	/**
+	 * Remove decrypted leftovers older than 10 minutes (a request killed between
+	 * write and unlink) and the fixed-name file used up to 3.10.3.
+	 */
+	public function cleanup_stale_temp_files() {
+		$patterns = array( $this->get_module_dir() . '/' . self::TMP_PREFIX . '*.php', $this->get_module_dir() . '/module.tmp.php' );
+		if ( function_exists( 'get_temp_dir' ) ) {
+			$patterns[] = untrailingslashit( get_temp_dir() ) . '/' . self::TMP_PREFIX . '*.php';
+		}
+		foreach ( $patterns as $pattern ) {
+			foreach ( (array) glob( $pattern ) as $file ) {
+				if ( $file && is_file( $file ) && ( time() - (int) @filemtime( $file ) ) > 10 * MINUTE_IN_SECONDS ) {
+					@unlink( $file );
+				}
+			}
+		}
+	}
+
+	/**
+	 * Whether the current request can use Pro classes at all.
+	 *
+	 * Pro adds REST routes (helper/v1, remotewp/v2) and admin screens. Until
+	 * 3.10.3 it was decrypted (PBKDF2, 100k rounds) and included on every PHP
+	 * request: page views, admin-ajax heartbeat, cron. REST_REQUEST is not yet
+	 * defined on plugins_loaded, so the REST route is read from the request.
+	 *
+	 * @return bool
+	 */
+	public static function is_needed_for_request() {
+		$needed = false;
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			$needed = true;
+		} elseif ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) {
+			$needed = false;
+		} elseif ( is_admin() ) {
+			if ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) {
+				$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
+				$needed = ( 0 === strpos( $action, 'remotewp' ) );
+			} else {
+				$needed = true;
+			}
+		} else {
+			$namespaces = array( trim( REMOTEWP_API_NAMESPACE, '/' ), trim( REMOTEWP_API_V2_NAMESPACE, '/' ) );
+			$route      = '';
+			if ( isset( $_GET['rest_route'] ) ) {
+				$route = ltrim( (string) wp_unslash( $_GET['rest_route'] ), '/' );
+			} else {
+				$prefix = trim( function_exists( 'rest_get_url_prefix' ) ? rest_get_url_prefix() : 'wp-json', '/' );
+				$uri    = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+				$path   = (string) wp_parse_url( $uri, PHP_URL_PATH );
+				$pos    = stripos( $path, '/' . $prefix . '/' );
+				if ( false !== $pos ) {
+					$route = substr( $path, $pos + strlen( $prefix ) + 2 );
+				}
+			}
+			foreach ( $namespaces as $ns ) {
+				if ( '' !== $route && ( 0 === stripos( $route, $ns . '/' ) || 0 === strcasecmp( rtrim( $route, '/' ), $ns ) ) ) {
+					$needed = true;
+					break;
+				}
+			}
+		}
+		return (bool) apply_filters( 'remotewp_load_pro_module', $needed );
 	}
 
 	/**
@@ -384,6 +549,11 @@ class RemoteWP_Pro_Loader {
 				@unlink( $file );
 			}
 		}
+		foreach ( (array) glob( $dir . '/' . self::TMP_PREFIX . '*.php' ) as $file ) {
+			if ( $file && is_file( $file ) ) {
+				@unlink( $file );
+			}
+		}
 
 		delete_option( self::OPT_FAIL_COUNT );
 		delete_option( self::KEY_MODE_OPTION );
@@ -396,6 +566,7 @@ class RemoteWP_Pro_Loader {
 	 * @param bool $is_valid Whether the license verification succeeded.
 	 */
 	public function handle_verification_result( $is_valid ) {
+		$this->cleanup_stale_temp_files();
 		if ( $is_valid ) {
 			update_option( self::OPT_FAIL_COUNT, 0 );
 

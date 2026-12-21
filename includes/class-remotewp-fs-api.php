@@ -881,7 +881,7 @@ class RemoteWP_FS_API {
 		// Re-verify and purge Pro module if tier is Free
 		$this->license->verify();
 		if ( ! $this->license->is_pro() ) {
-			$loader = new RemoteWP_Pro_Loader();
+			$loader = new RemoteWP_Pro_Loader( $this->license );
 			$loader->delete_module();
 		}
 
