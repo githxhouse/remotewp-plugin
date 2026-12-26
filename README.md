@@ -21,7 +21,7 @@
 
 1. **Download** the free plugin ZIP: [remotewp.dev/remotewp.zip](https://remotewp.dev/remotewp.zip) (or the latest [release](https://github.com/githxhouse/remotewp-plugin/releases)).
 2. **Upload** it in WordPress: *Plugins → Add New → Upload Plugin → Install Now → Activate*.
-3. **Copy your token** from *Settings → RemoteWP*.
+3. **Copy your token** from the *RemoteWP* page in the WordPress admin menu.
 4. **Give your AI agent** the site URL and the token, then ask it to inspect the site.
 
 Full walkthrough: [Getting started with RemoteWP](https://remotewp.dev/docs/getting-started.html).
