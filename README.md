@@ -1,4 +1,4 @@
-# Remote WP — Connect Claude, Gemini, Cursor & Codex to WordPress
+# RemoteWP — AI WordPress Plugin for Claude, ChatGPT, Gemini, Cursor & Codex
 
 [![License: GPL v2+](https://img.shields.io/badge/License-GPLv2+-blue.svg)](https://www.gnu.org/licenses/gpl-2.0.html)
 [![WordPress](https://img.shields.io/badge/WordPress-5.8+-21759b.svg)](https://wordpress.org)
@@ -12,6 +12,44 @@
 **Remote WP reduces the need to share host-level access while keeping control restricted through API authentication, permission profiles, rate limits, and activity logs.**
 
 > Remote WP provides the WordPress connection and supported API operations. The quality and scope of the analysis also depend on the tools and capabilities available to the connected AI agent.
+
+**[Website](https://remotewp.dev/)** · **[Download (Free)](https://remotewp.dev/remotewp.zip)** · **[Getting started](https://remotewp.dev/docs/getting-started.html)** · **[Guides](https://remotewp.dev/guides/)** · **[Pricing](https://remotewp.dev/pricing.html)** · **[Changelog](https://remotewp.dev/changelog/)**
+
+---
+
+## Install in 5 Minutes
+
+1. **Download** the free plugin ZIP: [remotewp.dev/remotewp.zip](https://remotewp.dev/remotewp.zip) (or the latest [release](https://github.com/githxhouse/remotewp-plugin/releases)).
+2. **Upload** it in WordPress: *Plugins → Add New → Upload Plugin → Install Now → Activate*.
+3. **Copy your token** from *Settings → RemoteWP*.
+4. **Give your AI agent** the site URL and the token, then ask it to inspect the site.
+
+Full walkthrough: [Getting started with RemoteWP](https://remotewp.dev/docs/getting-started.html).
+
+## AI for WordPress Without an MCP Server
+
+RemoteWP is a regular WordPress plugin with a REST API. There is no MCP server to run, no Node.js proxy and no client config files: install the plugin, copy a token, and any AI agent that can send authenticated HTTP requests can work on the site, with permission profiles, approvals for sensitive files and automatic backups before every change.
+
+- [Connect AI to WordPress without MCP setup](https://remotewp.dev/wordpress-ai-without-mcp.html)
+- [RemoteWP vs WordPress MCP Adapter](https://remotewp.dev/remotewp-vs-wordpress-mcp-adapter.html)
+- [RemoteWP vs AI Engine](https://remotewp.dev/remotewp-vs-ai-engine.html)
+- [RemoteWP vs Easy MCP AI](https://remotewp.dev/remotewp-vs-easy-mcp-ai.html)
+
+## Use It With Your AI Agent
+
+- [Claude WordPress plugin](https://remotewp.dev/claude-wordpress-plugin.html) — Claude Code edits the site remotely, with your approval
+- [ChatGPT WordPress plugin](https://remotewp.dev/chatgpt-wordpress-plugin.html)
+- [Gemini WordPress plugin](https://remotewp.dev/gemini-wordpress-plugin.html)
+- [Connect an AI agent to WordPress](https://remotewp.dev/ai-wordpress-plugin.html) — Claude Code, Codex, Gemini CLI, Cursor
+
+## Guides
+
+- [How to connect AI to WordPress: 3 plugin options compared](https://remotewp.dev/guides/connect-ai-to-wordpress.html)
+- [Connect Claude to WordPress](https://remotewp.dev/guides/connect-claude-to-wordpress.html)
+- [Bulk edit WooCommerce products with AI](https://remotewp.dev/guides/bulk-edit-woocommerce-products-with-ai.html)
+- [SEO and AEO audit of a WordPress site with AI](https://remotewp.dev/guides/seo-aeo-audit-wordpress-with-ai.html)
+- [Redesign a WordPress site with AI](https://remotewp.dev/guides/redesign-wordpress-with-ai.html)
+- [Case study: maintaining 20 WordPress sites with AI](https://remotewp.dev/guides/case-study-20-wordpress-sites.html)
 
 ---
 
